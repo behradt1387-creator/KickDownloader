@@ -7,6 +7,15 @@ on:
         description: 'لینک ویدیو یا کلیپ Kick'
         required: true
         type: string
+      file_name:
+        description: 'نام دلخواه فایل (اختیاری - در صورت خالی بودن، عنوان خود ویدیو قرار می‌گیرد)'
+        required: false
+        type: string
+      folder_name:
+        description: 'نام پوشه در Filebin (برای جلوگیری از خطای محدودیت دانلود می‌توانید تغییر دهید)'
+        required: false
+        default: 'parhamkick'
+        type: string
       max_resolution:
         description: 'حداکثر کیفیت (پیشنهاد برای استریم طولانی: 720 یا 480)'
         required: false
@@ -32,6 +41,7 @@ jobs:
       - name: Download video from Kick
         env:
           VIDEO_URL: ${{ inputs.video_url }}
+          CUSTOM_NAME: ${{ inputs.file_name }}
           MAX_RES: ${{ inputs.max_resolution }}
         run: |
           mkdir -p downloads
@@ -41,13 +51,23 @@ jobs:
             FORMAT="bestvideo+bestaudio/best"
           fi
 
-          yt-dlp \
-            --impersonate chrome \
-            --restrict-filenames \
-            --merge-output-format mp4 \
-            -f "$FORMAT" \
-            -o "downloads/%(title).80s.%(ext)s" \
-            "$VIDEO_URL"
+          if [ -n "$CUSTOM_NAME" ]; then
+            SAFE_NAME=$(echo "$CUSTOM_NAME" | sed -E 's/\.(mp4|mkv|webm)$//I; s/[\/\\:*?"<>|]/_/g; s/ /_/g')
+            yt-dlp \
+              --impersonate chrome \
+              --merge-output-format mp4 \
+              -f "$FORMAT" \
+              -o "downloads/${SAFE_NAME}.%(ext)s" \
+              "$VIDEO_URL"
+          else
+            yt-dlp \
+              --impersonate chrome \
+              --restrict-filenames \
+              --merge-output-format mp4 \
+              -f "$FORMAT" \
+              -o "downloads/%(title).80s.%(ext)s" \
+              "$VIDEO_URL"
+          fi
 
       - name: Save video to GitHub Artifacts
         uses: actions/upload-artifact@v4
@@ -71,17 +91,21 @@ jobs:
           name: kick-video
           path: downloads
 
-      - name: Upload to Filebin (parhamkick)
+      - name: Upload to Filebin
+        env:
+          FOLDER_NAME: ${{ inputs.folder_name }}
         run: |
           FILE_PATH=$(ls downloads/* | head -n 1)
           FILE_NAME=$(basename "$FILE_PATH")
+          CLEAN_FOLDER=$(echo "${FOLDER_NAME:-parhamkick}" | sed 's/[\/\\:*?"<>| ]/_/g')
+          ENCODED_NAME=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))" "$FILE_NAME")
 
           curl -f -X POST \
             -H "Content-Type: application/octet-stream" \
             -T "${FILE_PATH}" \
-            "https://filebin.net/parhamkickjadid/${FILE_NAME}"
+            "https://filebin.net/${CLEAN_FOLDER}/${ENCODED_NAME}"
 
           echo "### آپلود انجام شد" >> $GITHUB_STEP_SUMMARY
           echo "- **نام فایل:** \`${FILE_NAME}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **پوشه Filebin:** https://filebin.net/parhamkick" >> $GITHUB_STEP_SUMMARY
-          echo "- **لینک مستقیم فایل:** https://filebin.net/parhamkick/${FILE_NAME}" >> $GITHUB_STEP_SUMMARY
+          echo "- **پوشه Filebin:** https://filebin.net/${CLEAN_FOLDER}" >> $GITHUB_STEP_SUMMARY
+          echo "- **لینک مستقیم فایل:** https://filebin.net/${CLEAN_FOLDER}/${ENCODED_NAME}" >> $GITHUB_STEP_SUMMARY
